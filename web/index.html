@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Crosscut</title>
+<meta name="claude:search" content="A computer you can zoom into. Snake, written in the Saw programming language, runs on a simulated processor made of NAND gates. Click a pixel to see the line of source, the instruction and the gates that put it there, step backward and forward through time, edit the program and rebuild it. Like Nand2Tetris or Visual 6502, with every layer linked.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..800&amp;family=Martian+Mono:wdth,wght@75..112.5,400..700&amp;display=swap">
+<link rel="stylesheet" href="css/crosscut.css">
+</head>
+<body>
+<header>
+  <h1>Crosscut</h1>
+  <p id="lede">Snake, written in Saw, running on a processor made of <span id="gate-count">3,740</span> simulated NAND gates. <strong>Click a pixel</strong> to see what put it there.</p>
+  <p id="proof" title="Every cycle runs twice: on the gates, and on a separate emulator written from the instruction set. This counts the cycles where both agreed."></p>
+</header>
+
+<main>
+  <section id="play" aria-label="Screen and time">
+    <div id="screen-wrap"><canvas id="screen" aria-label="The 16 by 16 game screen. Click a pixel to trace it, swipe or use the arrow keys to steer."></canvas><p id="stopped" role="status" hidden></p></div>
+    <div class="row">
+      <button id="run" class="main">Pause</button>
+      <button id="back" aria-label="Step back">◀</button>
+      <button id="forward" aria-label="Step forward">▶</button>
+      <select id="unit" aria-label="Step by"><option value="cycle">1 cycle</option><option value="line">1 line</option><option value="frame">1 frame</option></select>
+    </div>
+    <input id="time" type="range" min="0" max="1" value="1" aria-label="Point in time">
+    <div class="row" id="when"><p id="clock"></p><button id="now" title="Jump to the present">Now</button></div>
+    <div class="row">
+      <label for="speed">Speed</label>
+      <select id="speed"><option value="full">full</option><option value="300">300 cycles/s</option><option value="30">30 cycles/s</option><option value="4">4 cycles/s</option></select>
+      <label class="check" for="auto"><input id="auto" type="checkbox" checked> Demo player</label>
+    </div>
+    <div id="why" aria-live="polite"></div>
+  </section>
+
+  <section id="code" aria-label="Program">
+    <div class="bar" id="code-bar"><div id="files" role="tablist"></div><span class="grow"></span><button id="edit">Edit</button></div>
+    <div id="editor-wrap" hidden>
+      <p id="problem" role="alert" hidden></p>
+      <textarea id="editor" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Saw source"></textarea>
+      <div class="row"><button id="build" class="main">Build and run</button><button id="cancel">Cancel</button><button id="restore">Restore the original</button></div>
+    </div>
+    <div id="source" tabindex="0"></div>
+  </section>
+
+  <section id="chip" aria-label="Processor">
+    <div id="word" aria-label="Current instruction"></div>
+    <div class="bar" id="chip-bar"><nav id="crumbs" aria-label="Where you are in the chip"></nav><span class="grow"></span><label class="check" for="trace"><input id="trace" type="checkbox"> Trace the result</label><button id="zoom-out" aria-label="Zoom out">−</button><button id="zoom-in" aria-label="Zoom in">+</button><button id="whole">Whole chip</button></div>
+    <div id="chip-wrap"><canvas id="gates" aria-label="The processor's gates. Drag to move, scroll or pinch to zoom, click a gate to see why it has its value."></canvas><p id="tip" hidden></p><p id="about" hidden></p>
+      <ul id="legend"><li><i class="one"></i>1</li><li><i class="zero"></i>0</li><li><i class="flip"></i>changed this cycle</li><li><i class="path"></i>what decided it</li></ul></div>
+  </section>
+</main>
+
+<script src="js/isa.js"></script>
+<script src="js/netlist.js"></script>
+<script src="js/emulator.js"></script>
+<script src="js/parse.js"></script>
+<script src="js/lower.js"></script>
+<script src="js/runtime.js"></script>
+<script src="js/compile.js"></script>
+<script src="js/player.js"></script>
+<script src="js/chip.js"></script>
+<script src="js/snake.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,101 @@
+@export("screen")
+unsafe static var SCREEN: [Int; 256] = [0; 256]
+extern "C" {
+    func wait_frame() safe
+}
+static TABLE: [Int; 5] = [3, 1, 4, 1, 5]
+static LIMIT: Int = 2 * 8 - 1
+unsafe static var NEXT: Int = 0
+
+func put(v: Int) unsafe { SCREEN[NEXT] = v; NEXT += 1 }
+
+struct Token { id: Int }
+extension Token: NoCopy {
+    func deinit(&var self) { put(1000 + self.id) }
+}
+struct Pair { left: Token, right: Token, tag: Int }
+extension Pair: NoCopy {}
+struct Point { x: Int, y: Int }
+extension Point {
+    static func origin() -> Point { Point(x: 0, y: 0) }
+    func size(&self) -> Int { self.x * self.x + self.y * self.y }
+    func shift(&var self, dx: Int, dy: Int = 2) { self.x += dx; self.y += dy }
+}
+enum Dir { case N, case E, case S, case W }
+extension Dir {
+    func turn(&self) -> Dir { match self { case N -> Dir.E, case E -> Dir.S, case S -> Dir.W, case W -> Dir.N } }
+}
+struct Grid { rows: [[Int; 3]; 4], corner: Point }
+
+func make(id: Int) -> Token { put(id); Token(id: id) }
+func pass(t: Token) -> Token { put(1); move t }
+func swallow(t: Token) { put(2) }
+func early(n: Int) -> Int {
+    let a = make(20)
+    if n > 0 { let b = make(21); return n }
+    let c = make(22)
+    0
+}
+func bump(n: &var Int, by: Int) { n += by }
+func total(xs: &[Int; 5]) -> Int { var t = 0; for i in 0..xs.len() { t += xs[i] }; t }
+func fib(n: Int) -> Int { if n < 2 { n } else { fib(n - 1) + fib(n - 2) } }
+func add(p: Point, q: Point) -> Point { Point(x: p.x + q.x, y: p.y + q.y) }
+func classify(n: Int) -> Int {
+    match n { case 0 -> 10, case 1..=3 -> 20, case 4..9 -> 30, case -5 -> 40, case k -> k + 100 }
+}
+func many(a: Int, b: Int, c: Int, d: Int, e: Int, f: Int) -> Int {
+    let g = a + b; let h = c + d; let i = e + f; let j = a * c; let k = b * d
+    let l = e * f; let m = g - h; let n = h - i; let o = i - g; let p = fib(5)
+    let q = a - f; let r = b - e
+    a + b * 2 + c * 3 + d + e + f + g + h + i + j + k + l + m + n + o + p + q * r
+}
+
+func arithmetic() {
+    for a in -3..4 { for b in 1..4 { put(a * b * 7); put(a / b); put(a % b); put((a * 5) / (0 - b)) } }
+    put(181 * 181); put(-128 * 256); put(32767 / 7); put(-32768 / 3); put(-32767 % 10)
+    put((5 << 3) | 1); put(-17 >> 2); put(~5 & 0xFF); put(6 ^ 3)
+    put(LIMIT); put(TABLE[2] + TABLE[4])
+}
+func ownership() {
+    let a = make(10)
+    var b = pass(make(11))
+    b = make(12)
+    swallow(move b)
+    b = make(13)
+    let p = Pair(left: make(14), right: move b, tag: 5)
+    put(p.tag); put(p.left.id)
+    put(early(1)); put(early(0))
+    for i in 0..3 { let t = make(30 + i); if i == 1 { continue }; put(i) }
+    var n = 0
+    while { let t = make(40); n += 1; if n == 2 { break } }
+    let _ = make(50)
+    let c = if n == 2 { make(51) } else { make(52) }
+    put(c.id)
+}
+func shapes() {
+    var p = Point(x: 3, y: 4); put(p.size()); p.shift(1); p.shift(dx: 2, dy: -1); put(p.x); put(p.y)
+    var q = p; q.x = 50; put(p.x); put(q.x); put(add(p, q).y); put(Point.origin().size())
+    var g = Grid(rows: [[0; 3]; 4], corner: p)
+    for r in 0..4 { for c in 0..3 { g.rows[r][c] = r * 10 + c } }
+    g.corner.shift(5); let k = 2
+    put(g.rows[3][k]); put(g.rows[k][1]); put(g.corner.x); put(g.corner.y)
+    let h = g; put(h.rows[1][1])
+    var d = Dir.N; for _ in 0..5 { d = d.turn() }
+    put(if d == Dir.E { 1 } else { 0 })
+    var n = 5; bump(&var n, 7); bump(&var n, by: 12); put(n)
+    let xs = [1, 2, 3, 4, 5]; put(total(&xs)); put(total(&TABLE))
+}
+func control() {
+    put(fib(12)); for n in [0, 2, 4, 8, 9].len()..=6 { put(n) }
+    put(classify(0)); put(classify(3)); put(classify(8)); put(classify(9)); put(classify(-5))
+    put(many(1, 2, 3, 4, 5, 6))
+    let t = true; let u = 3 > 4 || (t && not (2 == 3)); put(if u { 7 } else { 8 })
+    var i = 0; while i < 10 && i != 6 { i += 2 }; put(i)
+    let z = if i > 5 { if i > 8 { 1 } else { 2 } } else { 3 }; put(z)
+}
+func main() unsafe {
+    arithmetic(); wait_frame(); NEXT = 0
+    ownership(); wait_frame(); NEXT = 0
+    shapes(); wait_frame(); NEXT = 0
+    control(); wait_frame()
+}

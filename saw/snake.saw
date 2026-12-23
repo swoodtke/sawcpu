@@ -1,0 +1,155 @@
+// Snake on a 16 x 16 screen. The edges wrap, so only your
+// own tail can end a game. There is one apple, and it is
+// NoCopy: eating it is a `move`.
+
+static SIZE: Int = 16
+static CELLS: Int = SIZE * SIZE
+static START: Int = 119     // near the middle
+static PACE: Int = 8        // frames between steps
+
+// Two pieces of hardware, seen as memory.
+@export("screen")
+unsafe static var SCREEN: [Int; CELLS] = [0; CELLS]
+@export("keys")
+unsafe static var KEYS: Int = 0
+
+extern "C" {
+    func wait_frame() safe
+}
+
+enum Color: UInt8 {
+    case Night = 0, case Tail = 1,
+    case Head = 2, case Apple = 3
+}
+enum Heading { case Up, case Right, case Down, case Left }
+
+func paint(cell: Int, color: Color) unsafe {
+    SCREEN[cell] = color as Int
+}
+
+func color_at(cell: Int) unsafe -> Int {
+    SCREEN[cell]
+}
+
+func pressed_key() unsafe -> Int {
+    KEYS
+}
+
+// A 15-bit shift register: it visits every state but zero,
+// in a scrambled order.
+struct Dice { state: Int }
+
+extension Dice {
+    func roll(&var self) -> Int {
+        for _ in 0..8 {
+            let bit = (self.state ^ (self.state >> 1)) & 1
+            self.state = (self.state >> 1) | (bit << 14)
+        }
+        self.state
+    }
+}
+
+struct Apple { cell: Int }
+
+extension Apple: NoCopy {
+    func deinit(&var self) {
+        // An apple's last act is to go dark.
+        paint(self.cell, Color.Night)
+    }
+}
+
+extension Apple {
+    static func grow(dice: &var Dice) -> Apple {
+        var cell = dice.roll() & (CELLS - 1)
+        while color_at(cell) != 0 {
+            cell = dice.roll() & (CELLS - 1)
+        }
+        paint(cell, Color.Apple)
+        Apple(cell: cell)
+    }
+}
+
+struct Snake {
+    body: [Int; CELLS]  // a ring of cells, tail to head
+    head: Int           // where in `body` the head is
+    length: Int
+    owed: Int           // cells still to grow
+    heading: Heading
+}
+
+extension Snake {
+    init() -> Snake {
+        Snake(body: [START; CELLS], head: 0, length: 1, owed: 3, heading: Heading.Right)
+    }
+
+    func steer(&var self, key: Int) {
+        match key {
+            case 1 -> { if self.heading != Heading.Down { self.heading = Heading.Up } },
+            case 2 -> { if self.heading != Heading.Left { self.heading = Heading.Right } },
+            case 3 -> { if self.heading != Heading.Up { self.heading = Heading.Down } },
+            case 4 -> { if self.heading != Heading.Right { self.heading = Heading.Left } },
+            case _ -> {}
+        }
+    }
+
+    // The cell in front of the head.
+    func ahead(&self) -> Int {
+        let cell = self.body[self.head]
+        let row = cell & 240
+        let column = cell & 15
+        match self.heading {
+            case Up -> ((row - SIZE) & 240) | column,
+            case Right -> row | ((column + 1) & 15),
+            case Down -> ((row + SIZE) & 240) | column,
+            case Left -> row | ((column - 1) & 15)
+        }
+    }
+
+    func advance(&var self, next: Int) {
+        paint(self.body[self.head], Color.Tail)
+        if self.owed > 0 {
+            self.owed -= 1
+            self.length += 1
+        } else {
+            let tail = (self.head - self.length + 1) & (CELLS - 1)
+            paint(self.body[tail], Color.Night)
+        }
+        self.head = (self.head + 1) & (CELLS - 1)
+        self.body[self.head] = next
+        paint(next, Color.Head)
+    }
+
+    func eat(&var self, apple: Apple) {
+        self.owed += 2
+    }   // the apple was moved in, so it ends here
+}
+
+func play(dice: &var Dice) {
+    for cell in 0..CELLS {
+        paint(cell, Color.Night)
+    }
+    var snake = Snake()
+    paint(START, Color.Head)
+    var apple = Apple.grow(&var dice)
+    while {
+        for _ in 0..PACE {
+            wait_frame()
+            snake.steer(pressed_key())
+        }
+        let next = snake.ahead()
+        if next == apple.cell {
+            snake.eat(move apple)
+            apple = Apple.grow(&var dice)
+        } else {
+            if color_at(next) == Color.Tail as Int { return }
+        }
+        snake.advance(next)
+    }
+}
+
+func main() {
+    var dice = Dice(state: 77)
+    while {
+        play(&var dice)
+    }
+}
