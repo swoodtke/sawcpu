@@ -90,8 +90,8 @@
       const pi = F.params.indexOf(spill); if (pi >= 0) { const t = tiny(); F.params[pi] = t; out.push({ op: 'sw', s: t, base: home, off: 0, span: F.entry, why: { spill: name } }); }
       for (const x of code) {
         let y = x;
-        if (uses(x).includes(spill)) { const t = tiny(), sub = (o) => (o === spill ? t : o); out.push({ op: 'lw', d: t, base: home, off: 0, span: x.span, why: { spill: name } }); y = { ...x }; for (const k of ['a', 'b', 's', 'v']) if (k in y) y[k] = sub(y[k]); if (y.base && y.base.r !== undefined) y.base = { r: sub(y.base.r) }; if (y.args) y.args = y.args.map(sub); }
-        if (def(x) === spill) { const t = tiny(); y = { ...y, d: t }; out.push(y, { op: 'sw', s: t, base: home, off: 0, span: x.span, why: { spill: name } }); } else out.push(y);
+        if (uses(x).includes(spill)) { const t = tiny(), sub = (o) => (o === spill ? t : o); out.push({ op: 'lw', d: t, base: home, off: 0, span: x.span, why: { spill: name }, asks: x.asks }); y = { ...x }; for (const k of ['a', 'b', 's', 'v']) if (k in y) y[k] = sub(y[k]); if (y.base && y.base.r !== undefined) y.base = { r: sub(y.base.r) }; if (y.args) y.args = y.args.map(sub); }
+        if (def(x) === spill) { const t = tiny(); y = { ...y, d: t }; out.push(y, { op: 'sw', s: t, base: home, off: 0, span: x.span, why: { spill: name }, asks: x.asks }); } else out.push(y);
       }
       code = out;
     }
@@ -114,7 +114,7 @@
     const start = out.length, labels = new Map(), hasCall = code.some((x) => x.op === 'call'), saved = CALLEE.filter((r) => code.some((x) => done.reg[def(x)] === r) || F.params.some((p) => done.reg[p] === r));
     const slots = []; let frame = 0; for (const s of F.slots) { slots.push(frame); frame += s; }
     const keep = [...(hasCall ? [LR] : []), ...saved]; frame += keep.length; const keepAt = (i) => frame - keep.length + i;
-    const put = (word, x, more) => out.push({ word, span: x.span || F.entry, why: x.why || null, fn: F.name, ...more });
+    const put = (word, x, more) => out.push({ word, span: x.span || F.entry, why: x.why || null, asks: !!x.asks, fn: F.name, ...more });
     const entry = { span: F.entry, why: { frame: 'enter' } };
     if (frame) put(enc(OP.ALUI, 0, SP, SP, -frame), entry); keep.forEach((r, i) => put(enc(OP.SW, 0, r, SP, keepAt(i)), entry));
     shuffle(F.params.map((p, i) => ({ to: done.reg[p], from: i + 1, name: nameOf(p) })).filter((m) => m.to > 0), (w, m) => put(w, entry, { name: m.name }));
@@ -158,7 +158,7 @@
       const lineAt = (f, pos) => { const L = lines[f]; let a = 0, b = L.length; while (b - a > 1) { const m = (a + b) >> 1; if (L[m] <= pos) a = m; else b = m; } return a + 1; };
       const rom = new Uint32Array(65536);
       code.forEach((x, pc) => { x.pc = pc; rom[pc] = x.word; x.file = x.span.file; x.line = lineAt(x.file, x.span.a); x.text = ISA.disasm(x.word); });
-      return { ok: true, file, sources: src, rom, code, functions, image: program.image, statics: program.statics, lines, lineAt, messages };
+      return { ok: true, file, sources: src, rom, code, functions, image: program.image, layouts: program.layouts, statics: program.statics, lines, lineAt, messages };
     } catch (e) {
       if (!(e instanceof SawError)) { if (e.message === 'out of registers') return { ok: false, error: { message: 'this function keeps too many values alive at once for sixteen registers', line: 1, at: 0, end: 0 } }; throw e; }
       const f = e.file || file, pre = src[f].slice(0, e.at);
@@ -170,7 +170,7 @@
   function stopped(program, cpu) {
     const x = program.code[cpu.pc]; if (!x) return { text: `the CPU ran off the end of the program at @${ISA.hex4(cpu.pc)}`, line: 0 };
     const p = x.panic, i = ISA.dec(x.word); if (p && p.kind === 'end') return { text: 'main returned', line: x.line, end: true };
-    const why = !p ? 'stopped' : p.kind === 'overflow' ? 'integer overflow' : p.kind === 'bounds' ? `array: index out of range: ${ISA.s16(cpu.regs[i.ra])} (len ${p.len})` : p.kind === 'shift' ? 'shift out of range' : p.text;
+    const why = !p ? 'stopped' : p.kind === 'overflow' ? 'integer overflow' : p.kind === 'bounds' ? `array: index out of range: ${ISA.s16(cpu.regs[i.ra])} (len ${p.len})` : p.kind === 'shift' ? 'shift out of range' : p.kind === 'none' ? 'force unwrap of None' : p.text;
     return { text: `panic at ${x.file}:${x.line}: ${why}`, line: x.line, file: x.file };
   }
 

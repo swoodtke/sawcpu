@@ -1,0 +1,99 @@
+// Optionals and enum payloads: what they hold, how they come apart, and when
+// what they hold ends. A Token writes its id when made and 1000 more at its end.
+@export("screen")
+unsafe static var SCREEN: [Int; 256] = [0; 256]
+extern "C" {
+    func wait_frame() safe
+}
+unsafe static var NEXT: Int = 0
+
+func put(v: Int) unsafe { SCREEN[NEXT] = v; NEXT += 1 }
+
+struct Token { id: Int }
+extension Token: NoCopy {
+    func deinit(&var self) { put(1000 + self.id) }
+}
+extension Token {
+    func twice(&self) -> Int { self.id * 2 }
+    func bump(&var self, by: Int) { self.id += by }
+}
+struct Point { x: Int, y: Int }
+enum Msg { case Quit, case Key(k: Int?), case Move(x: Int, y: Int), case At(p: Point) }
+enum Slot { case Empty, case Full(t: Token), case Two(a: Token, b: Token) }
+extension Slot: NoCopy {}
+struct Shelf { item: Token?, count: Int?, slot: Slot }
+extension Shelf: NoCopy {}
+
+func make(id: Int) -> Token { put(id); Token(id: id) }
+func maybe(id: Int) -> Token? { if id > 5 { make(id) } else { None } }
+func small(n: Int) -> Int? { if n < 10 { n } else { None } }
+func swallow(t: Token) { put(2) }
+func fill(n: Int) -> Slot {
+    match n { case 0 -> Slot.Empty, case 1 -> Slot.Full(t: make(61)), case _ -> Slot.Two(a: make(62), b: make(63)) }
+}
+func read(m: Msg) -> Int {
+    match m {
+        case Quit -> 1,
+        case Key(None) -> 2,
+        case Key(Some(k)) if k > 100 -> 3,
+        case Key(Some(k)) -> k,
+        case Move(x, 0) -> x * 10,
+        case Move(_, y) -> y,
+        case At(p) -> p.x + p.y
+    }
+}
+func known(n: Int?) -> Int { guard let k = n else { return 77 }; k + 1 }
+func early(n: Int) -> Int {
+    let a = maybe(n)
+    guard let k = small(make(n).id) else { put(8); return 0 }
+    if let t = a { put(t.id); return k }
+    put(9); k
+}
+
+func optionals() {
+    let a: Int? = 4; let b: Int? = None
+    put(a ?? 9); put(b ?? 9); put(b ?? a ?? 1); put(a!)
+    put(if a.is_some() { 1 } else { 0 }); put(if b == None { 1 } else { 0 })
+    put(known(a)); put(known(b))
+    if let n = a { put(n) } else { put(0) }
+    if let n = b { put(n) } else if let m = small(3) { put(m) } else { put(0) }
+    var i = 6; while let n = small(i) { put(n); i += 1 }
+    var p: Point? = Point(x: 1, y: 2); p?.x = 30; p!.y += 5
+    put(p?.x ?? 0); put(p!.y); p = None; p?.x = 4; put(p?.x ?? 99)
+}
+func payloads() {
+    put(read(Msg.Quit)); put(read(Msg.Key(k: None))); put(read(Msg.Key(k: 500))); put(read(Msg.Key(k: 42)))
+    put(read(Msg.Move(x: 7, y: 0))); put(read(Msg.Move(x: 7, y: 8))); put(read(Msg.At(p: Point(x: 3, y: 4))))
+    var m = Msg.Move(x: 1, y: 2); let n = m
+    match m { case Move(var x, _) -> { x += 50; put(x) }, case _ -> {} }
+    put(read(m)); m = Msg.Quit; put(read(m)); put(read(n))
+    let all = [Msg.Quit, Msg.Move(x: 5, y: 6), Msg.Key(k: 11)]
+    for i in 0..all.len() { put(read(all[i])) }
+}
+func endings() {
+    for i in 0..3 {
+        match fill(i) { case Full(t) -> put(t.id), case Two(a, _) -> swallow(move a), case Empty -> put(3) }
+        put(4)
+    }
+    var s = Shelf(item: make(20), count: None, slot: fill(1))
+    put(s.item?.twice() ?? 0); s.item?.bump(1); put(s.item?.id ?? 0)
+    if let t = s.item { put(t.id) }
+    if let t = s.item.take() { swallow(move t) }
+    put(if s.item.is_none() { 5 } else { 6 })
+    s.item = make(24); s.item = None; s.slot = Slot.Empty; s.count = 3; put(s.count!)
+    put(early(3)); put(early(7)); put(early(12))
+}
+func temporaries() {
+    put(small(make(8).id) ?? make(9).id); put(small(make(31).id) ?? make(32).id)
+    if small(make(33).id) == None && make(34).id > 1 { put(1) }
+    if let n = small(make(35).id) { put(n) } else { put(7) }
+    put(maybe(36)?.id ?? 0); put(maybe(1)?.id ?? 0)
+    var t = make(40); for i in 0..3 { if i == 1 { swallow(move t); t = make(41) } }; put(t.id)
+    let u = make(42); if t.id > 5 { swallow(move u) }; put(43)
+}
+func main() unsafe {
+    optionals(); wait_frame(); NEXT = 0
+    payloads(); wait_frame(); NEXT = 0
+    endings(); wait_frame(); NEXT = 0
+    temporaries(); wait_frame()
+}

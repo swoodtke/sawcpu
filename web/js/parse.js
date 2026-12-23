@@ -39,7 +39,7 @@
     return toks;
   }
 
-  const TIERS = [['*', '/', '%', '&*'], ['+', '-', '&+', '&-'], ['<<', '>>'], ['..', '..='], ['==', '!=', '<', '>', '<=', '>='], ['&'], ['^'], ['|'], ['&&'], ['||']];
+  const TIERS = [['*', '/', '%', '&*'], ['+', '-', '&+', '&-'], ['<<', '>>'], ['..', '..='], ['==', '!=', '<', '>', '<=', '>='], ['&'], ['^'], ['|'], ['&&'], ['||'], ['??']];
   const TIER = {}; TIERS.forEach((ops, i) => ops.forEach((o) => { TIER[o] = i; }));
 
   function parse(src, file) {
@@ -55,17 +55,22 @@
     function type() {
       const s = start();
       if (eat('&')) { const mut = !!eat('var'); return node('ref', s, { mut, to: type() }); }
-      if (eat('[')) { const elem = type(); want(';'); const count = expr(); want(']'); return node('array', s, { elem, count }); }
-      const n = want('name', 'a type');
-      if (is('<') || is('?')) throw new SawError(`Crosscut has no generics or optionals yet: \`${n.text}${peek().text}\``, peek());
-      return node('named', s, { name: n.text });
+      if (eat('[')) { const elem = type(); want(';'); const count = expr(); want(']'); return marks(node('array', s, { elem, count }), s); }
+      const n = want('name', 'a type'); let t;
+      if (n.text === 'Optional' && eat('<')) { t = node('optional', s, { of: type() }); want('>'); }
+      else if (is('<')) throw new SawError(`Crosscut has no generics yet: \`${n.text}<\``, peek());
+      else t = node('named', s, { name: n.text });
+      return marks(t, s);
     }
+    // Each `?` is one more layer of optional, and `??` is two.
+    function marks(t, s) { while (is('?') || is('??')) { const two = next().kind === '??'; t = node('optional', s, { of: t }); if (two) t = node('optional', s, { of: t }); } return t; }
 
-    function expr(min = 9) {
+    function expr(min = 10) {
       if (min < 0) return cast();
       const s = start(); let left = expr(min - 1);
       while (TIER[peek().kind] === min) {
         const op = next(); nls();
+        if (min === 10) return node('coalesce', s, { left, right: expr(10) });   // `a ?? b ?? 0` groups to the right
         const right = expr(min - 1);
         left = node('binary', s, { op: op.kind, left, right });
         if ((min === 4 || min === 3) && TIER[peek().kind] === min) throw new SawError(`\`${op.text}\` does not chain; add parentheses`, peek());
@@ -90,13 +95,17 @@
       }
       want(')'); return out;
     }
-    function postfix() {
-      const s = start(); let e = primary();
+    // `a?.b.c` is a chain: a base, and a tail that reads from the hole the base's
+    // payload fills. The tail runs on to the next `!`, `[` or the end.
+    const postfix = () => { const s = start(); return hops(primary(), s, false); };
+    function hops(e, s, inChain) {
       for (;;) {
         if (eat('(')) e = node('call', s, { callee: e, args: args() });
+        else if (inChain && (is('[') || is('!'))) return e;
         else if (eat('[')) { const index = expr(); want(']'); e = node('index', s, { base: e, index }); }
         else if (eat('.')) { const n = is('init') ? next() : want('name', 'a field or method name'); e = node('member', s, { base: e, name: n.text, nameSpan: [n.start, n.end] }); }
-        else if (is('!') || is('?.')) throw new SawError('Crosscut has no optionals yet', peek());
+        else if (eat('!')) e = node('force', s, { value: e });
+        else if (eat('?.')) { const n = want('name', 'a field or method name'), hole = node('hole', s); e = node('chain', s, { base: e, hole, tail: hops(node('member', s, { base: hole, name: n.text, nameSpan: [n.start, n.end] }), s, true) }); if (inChain) return e; }
         else return e;
       }
     }
@@ -117,29 +126,39 @@
         case 'if': return ifExpr();
         case 'match': return matchExpr();
       }
+      if (t.kind === '.') throw new SawError('Crosscut has no `.Case` shorthand yet: name the enum too, as in `Heading.Up`', t);
       throw new SawError(`expected an expression, found ${show(t)}`, t);
     }
+    // `let x = value` in the head of an `if`, `while` or `guard`.
+    function binding() {
+      const s = start(), mut = next().kind === 'var'; if (is('(')) throw new SawError('Crosscut has no tuples', peek());
+      const n = want('name', 'a name'); want('='); return node('bind', s, { mut, name: n.text, nameSpan: [n.start, n.end], value: expr() });
+    }
+    const head = () => (is('let') || is('var') ? { cond: null, bind: binding() } : { cond: expr(), bind: null });
     function ifExpr() {
-      const s = start(); want('if');
-      if (is('let') || is('var')) throw new SawError('Crosscut has no optionals yet, so `if let` has nothing to test', peek());
-      const cond = expr(), then = block(); let other = null;
+      const s = start(); want('if'); const h = head(), then = block(); let other = null;
       const back = p; nls();
       if (eat('else')) other = is('if') ? (() => { const a = start(), e = ifExpr(); return node('block', a, { body: [e], close: e.span }); })() : block();
       else p = back;
-      return node('if', s, { cond, then, other });
+      return node('if', s, { ...h, then, other });
     }
     function matchExpr() {
       const s = start(); want('match'); const subject = expr(); want('{'); nls(); const arms = [];
       while (!is('}')) {
-        const a = start(); want('case'); const pattern = pat(); want('->'); nls();
-        const body = is('{') ? block() : (() => { const b = start(), e = expr(); return node('block', b, { body: [e], close: e.span }); })();
-        arms.push({ pattern, body, span: [a, toks[p - 1].end], file }); eat(','); nls();
+        const a = start(); want('case'); const pattern = pat(); const guard = eat('if') ? expr() : null; want('->'); nls();
+        const body = is('{') ? block() : (() => { const b = start(), e = statement(); return node('block', b, { body: [e], close: e.span }); })();
+        arms.push({ pattern, guard, body, span: [a, toks[p - 1].end], file }); eat(','); nls();
       }
       want('}'); return node('match', s, { subject, arms });
     }
-    function pat() {
+    function pat(inner) {
       const s = start();
-      if (is('name')) { const n = next().text; if (is('(') || is('.')) throw new SawError('Crosscut matches bare enum cases, integers, ranges and `_`', peek()); return n === '_' ? node('any', s) : node('case', s, { name: n }); }
+      if (inner && eat('var')) return node('case', s, { name: want('name', 'a name').text, args: null, mut: true });
+      if (is('(')) throw new SawError('Crosscut has no tuples', peek());
+      if (is('name')) {
+        const n = next().text; if (is('.')) throw new SawError('a pattern names a case on its own: write `case Up`, not `case Heading.Up`', peek()); if (n === '_') return node('any', s);
+        let args = null; if (eat('(')) { args = []; while (!is(')')) { args.push(pat(true)); if (!eat(',')) break; } want(')'); } return node('case', s, { name: n, args, mut: false });
+      }
       if (is('true') || is('false')) return node('lit', s, { value: next().kind === 'true' ? 1 : 0, bool: true });
       const num = () => { const neg = eat('-'); const v = want('int', 'a pattern').value; return neg ? -v : v; };
       const lo = num();
@@ -167,17 +186,18 @@
           return node('let', s, { mut: t.kind === 'var', name: n.text, nameSpan: [n.start, n.end], type: ty, value: expr() });
         }
         case 'while': {
-          next();
-          if (is('let') || is('var')) throw new SawError('Crosscut has no optionals yet, so `while let` has nothing to drain', peek());
-          const cond = is('{') ? null : expr(); return node('while', s, { cond, body: block() });
+          next(); const h = is('{') ? { cond: null, bind: null } : head(), body = block();
+          if (h.bind && is('else')) throw new SawError('a `while let` has no `else`: it leaves when there is nothing left, so write what follows after it', peek());
+          return node('while', s, { ...h, body });
         }
+        case 'guard': { next(); const h = head(); nls(); want('else'); return node('guard', s, { ...h, other: block() }); }
         case 'for': {
           next(); const n = want('name', 'a loop variable'); want('in'); const seq = expr();
           if (seq.kind !== 'binary' || (seq.op !== '..' && seq.op !== '..=')) throw new SawError('Crosscut loops over ranges only: `for i in 0..n`', seq);
           return node('for', s, { name: n.text, nameSpan: [n.start, n.end], from: seq.left, to: seq.right, inclusive: seq.op === '..=', range: seq.span, body: block() });
         }
-        case 'return': { next(); const v = is('nl') || is('}') || is(';') ? null : expr(); return node('return', s, { value: v }); }
-        case 'break': case 'continue': next(); if (t.kind === 'break' && !is('nl') && !is('}') && !is(';')) throw new SawError('Crosscut has no `break` with a value', peek()); return node(t.kind, s);
+        case 'return': { next(); const v = is('nl') || is('}') || is(';') || is(',') ? null : expr(); return node('return', s, { value: v }); }
+        case 'break': case 'continue': next(); if (t.kind === 'break' && !is('nl') && !is('}') && !is(';') && !is(',')) throw new SawError('Crosscut has no `break` with a value', peek()); return node(t.kind, s);
         case '{': throw new SawError('a bare block is not a statement in Saw', t);
       }
       const e = expr();
@@ -210,7 +230,7 @@
         const isStatic = !!eat('static');
         if (is('init')) { const t = next(); t.kind = 'name'; p--; out.push(func(s, { init: true, on })); }
         else { want('func', '`func`, `static func` or `init`'); out.push(func(s, { isStatic, on })); }
-        nls();
+        if (!is('nl') && !is('}')) throw new SawError('put each member on its own line', peek()); nls();
       }
       want('}'); return out;
     }
@@ -226,7 +246,7 @@
         decls.push(node('static', s, { name: n.text, nameSpan: [n.start, n.end], mut, type: ty, value, symbol }));
       } else if (unsafe) throw new SawError('`unsafe` here goes before `static var`; on a function it goes after the parameters', peek());
       else if (eat('func')) decls.push(func(s, {}));
-      else if (eat('extern')) { want('string'); want('{'); nls(); while (!is('}')) { const a = start(); want('func'); decls.push(func(a, { extern: true }, true)); nls(); } want('}'); }
+      else if (eat('extern')) { want('string'); want('{'); nls(); while (!is('}')) { const a = start(); want('func'); decls.push(func(a, { extern: true }, true)); if (!is('nl') && !is('}')) throw new SawError('put each declaration on its own line', peek()); nls(); } want('}'); }
       else if (eat('struct')) {
         const n = want('name', 'a name'); if (is('<')) throw new SawError('Crosscut has no generics yet', peek());
         want('{'); nls(); const fields = [];
@@ -234,7 +254,7 @@
         want('}'); decls.push(node('struct', s, { name: n.text, nameSpan: [n.start, n.end], fields }));
       } else if (eat('enum')) {
         const n = want('name', 'a name'); const backing = eat(':') ? type() : null; want('{'); nls(); const cases = [];
-        while (!is('}')) { const a = start(); want('case'); const c = want('name', 'a case'); if (is('(')) throw new SawError('Crosscut has no enum payloads yet', peek()); const value = eat('=') ? expr() : null; cases.push(node('enumcase', a, { name: c.text, value })); eat(','); nls(); }
+        while (!is('}')) { const a = start(); want('case'); const c = want('name', 'a case'), payload = []; if (eat('(')) { while (!is(')')) { const b = start(), f = want('name', 'a name for this part'); want(':'); payload.push(node('field', b, { name: f.text, type: type() })); if (!eat(',')) break; } want(')'); } const value = eat('=') ? expr() : null; cases.push(node('enumcase', a, { name: c.text, payload, value })); eat(','); nls(); }
         want('}'); decls.push(node('enum', s, { name: n.text, nameSpan: [n.start, n.end], backing, cases }));
       } else if (eat('extension')) {
         const n = want('name', 'a type'); const trait = eat(':') ? want('name', 'a trait').text : null;

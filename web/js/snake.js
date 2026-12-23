@@ -24,6 +24,17 @@ enum Color: UInt8 {\n\
 }\n\
 enum Heading { case Up, case Right, case Down, case Left }\n\
 \n\
+extension Heading {\n\
+    func opposite(&self) -> Heading {\n\
+        match self {\n\
+            case Up -> Heading.Down,\n\
+            case Right -> Heading.Left,\n\
+            case Down -> Heading.Up,\n\
+            case Left -> Heading.Right\n\
+        }\n\
+    }\n\
+}\n\
+\n\
 func paint(cell: Int, color: Color) unsafe {\n\
     SCREEN[cell] = color as Int\n\
 }\n\
@@ -32,8 +43,15 @@ func color_at(cell: Int) unsafe -> Int {\n\
     SCREEN[cell]\n\
 }\n\
 \n\
-func pressed_key() unsafe -> Int {\n\
-    KEYS\n\
+// The arrow key that is down, if there is one.\n\
+func pressed() unsafe -> Heading? {\n\
+    match KEYS {\n\
+        case 1 -> Heading.Up,\n\
+        case 2 -> Heading.Right,\n\
+        case 3 -> Heading.Down,\n\
+        case 4 -> Heading.Left,\n\
+        case _ -> None\n\
+    }\n\
 }\n\
 \n\
 // A 15-bit shift register: it visits every state but zero,\n\
@@ -70,6 +88,15 @@ extension Apple {\n\
     }\n\
 }\n\
 \n\
+// What the next step runs into. Food carries the apple itself,\n\
+// so a `Meets` can only be moved, like the apple.\n\
+enum Meets {\n\
+    case Nothing,\n\
+    case Food(apple: Apple),\n\
+    case Tail\n\
+}\n\
+extension Meets: NoCopy {}\n\
+\n\
 struct Snake {\n\
     body: [Int; CELLS]  // a ring of cells, tail to head\n\
     head: Int           // where in `body` the head is\n\
@@ -83,13 +110,9 @@ extension Snake {\n\
         Snake(body: [START; CELLS], head: 0, length: 1, owed: 3, heading: Heading.Right)\n\
     }\n\
 \n\
-    func steer(&var self, key: Int) {\n\
-        match key {\n\
-            case 1 -> { if self.heading != Heading.Down { self.heading = Heading.Up } },\n\
-            case 2 -> { if self.heading != Heading.Left { self.heading = Heading.Right } },\n\
-            case 3 -> { if self.heading != Heading.Up { self.heading = Heading.Down } },\n\
-            case 4 -> { if self.heading != Heading.Right { self.heading = Heading.Left } },\n\
-            case _ -> {}\n\
+    func steer(&var self, turn: Heading) {\n\
+        if turn != self.heading.opposite() {\n\
+            self.heading = turn\n\
         }\n\
     }\n\
 \n\
@@ -103,6 +126,15 @@ extension Snake {\n\
             case Right -> row | ((column + 1) & 15),\n\
             case Down -> ((row + SIZE) & 240) | column,\n\
             case Left -> row | ((column - 1) & 15)\n\
+        }\n\
+    }\n\
+\n\
+    // Looks at a cell, and takes the apple if that is there.\n\
+    func meet(&self, cell: Int, apple: &var Apple?) -> Meets {\n\
+        match color_at(cell) {\n\
+            case 1 -> Meets.Tail,\n\
+            case 3 -> Meets.Food(apple: apple.take()!),\n\
+            case _ -> Meets.Nothing\n\
         }\n\
     }\n\
 \n\
@@ -131,20 +163,22 @@ func play(dice: &var Dice) {\n\
     }\n\
     var snake = Snake()\n\
     paint(START, Color.Head)\n\
-    var apple = Apple.grow(&var dice)\n\
+    var apple: Apple? = Apple.grow(&var dice)\n\
     while {\n\
         for _ in 0..PACE {\n\
             wait_frame()\n\
-            snake.steer(pressed_key())\n\
+            if let turn = pressed() {\n\
+                snake.steer(turn)\n\
+            }\n\
         }\n\
         let next = snake.ahead()\n\
-        if next == apple.cell {\n\
-            snake.eat(move apple)\n\
-            apple = Apple.grow(&var dice)\n\
-        } else {\n\
-            if color_at(next) == Color.Tail as Int { return }\n\
+        match snake.meet(next, &var apple) {\n\
+            case Food(found) -> snake.eat(move found),\n\
+            case Tail -> return,\n\
+            case Nothing -> {}\n\
         }\n\
         snake.advance(next)\n\
+        if apple.is_none() { apple = Apple.grow(&var dice) }\n\
     }\n\
 }\n\
 \n\
