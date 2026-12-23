@@ -4,7 +4,8 @@ A computer you can zoom into. Snake, written in Saw, runs on a processor made of
 simulated NAND gates. Click a pixel and follow it down: the line of source, the
 instructions, and the gates that carried its value.
 
-Open `web/index.html`. It needs no build step and no server.
+**[Try it in your browser](https://swoodtke.github.io/sawcpu/)**, or clone this and open
+`web/index.html`. It needs no build step and no server.
 
 ## Where this came from
 
