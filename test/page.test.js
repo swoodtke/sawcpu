@@ -13,7 +13,11 @@ g.self = g.window = g; vm.createContext(g); const src = [...html.matchAll(/<scri
 for (const f of src) vm.runInContext(fs.readFileSync(path.join(web, f), 'utf8'), g, { filename: f, timeout: 20000 });
 const run = (n) => { for (let i = 0; i < n; i++) { clock += 16.7; for (let k = timers.length - 1; k >= 0; k--) if (timers[k][0] <= clock) timers.splice(k, 1)[0][1](); const f = raf; raf = null; f(clock); for (const s of sized.splice(0)) s(); } };   // sizes arrive after a frame's scripts, as in a browser
 const S = () => g.Crosscut.state, ok = (c, m) => { if (!c) { console.error('FAIL ' + m); process.exit(1); } };
+// A click that lasts longer than a frame survives only if its button is left alone meanwhile.
+let labels = 0; { let text = ''; Object.defineProperty(els.run, 'textContent', { get: () => text, set: (v) => { text = v; labels++; } }); }
 let t = Date.now(); run(300); const ms = (Date.now() - t) / 300; ok(S().playing && S().head > 1000, 'the game runs'); ok(!S().broken, S().broken); ok(ms < 12, `a frame takes ${ms.toFixed(1)} ms`);
+ok(labels <= 1, `the Run button was rewritten ${labels} times while the game ran, which loses clicks`);
+els.run.onclick(); run(3); ok(!S().playing && els.run.textContent === 'Run', 'Pause pauses'); els.run.onclick(); run(3); ok(S().playing && els.run.textContent === 'Pause', 'Run runs');
 // Ask about the head, then an apple's grave, then walk back.
 const find = (v) => S().hist.cpu.mem.findIndex((x, i) => i < 256 && x === v); g.Crosscut.ask(find(2)); run(200); ok(!S().playing && /is pale/.test(els.why.innerHTML), 'the head explains itself'); ok(S().chip.cone && S().chip.cone.gates.size > 5, 'its value is traced through gates');
 { const h = S().hist, p = S().prog, eat = p.code.findIndex((x) => x.fn === 'Snake.eat' && x.why && x.why.drop && x.callee); ok(eat >= 0 && h.find(h.cycle, -1, (pc) => pc === eat) >= 0, 'an apple was eaten'); }

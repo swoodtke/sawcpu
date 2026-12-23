@@ -182,7 +182,9 @@
     if (running) { clearLine(); } else { cool(); markLine(at); }
     if (!playing) explain(); else if (pixel !== null) { pixel = null; $('why').innerHTML = intro(); }
     const flips = chip.activity(chip.L.mods[chip.L.root]); $('clock').textContent = `Cycle ${num(n)} of ${num(head())}, frame ${num(hist.frameOf(n))}\n${num(flips)} gates changed`;
-    $('time').max = Math.max(1, head()); if (document.activeElement !== $('time') || playing) $('time').value = cur; $('run').textContent = playing ? 'Pause' : 'Run'; $('now').disabled = cur >= head(); $('back').disabled = cur <= 0;
+    $('time').max = Math.max(1, head()); if (document.activeElement !== $('time') || playing) $('time').value = cur; $('now').disabled = cur >= head(); $('back').disabled = cur <= 0;
+    // Only when it changes: a browser drops the click if the label is replaced while the button is held down.
+    const label = playing ? 'Pause' : 'Run'; if ($('run').textContent !== label) $('run').textContent = label;
     $('proof').textContent = broken ? `Gates and emulator: ${broken}` : `Gates checked against an emulator: ${num(agreed)} cycles, no differences`; $('proof').className = broken ? 'bad' : '';
     const s = $('stopped'); if (stop && cur >= head()) { s.textContent = stop.text; s.hidden = false; } else s.hidden = true; chip.dirty = true; crumbs();
   }
